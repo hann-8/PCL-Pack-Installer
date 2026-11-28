@@ -17,7 +17,7 @@ description: 在 Windows 上为 PCL 安装 Minecraft Java 原版和 CurseForge Z
 
 1. 使用本地 ZIP、MRPACK 或用户指定的 Minecraft 原版版本号。若提供整合包发布页，先确认对应的版本，再取得该版本的发行文件。
 2. 用 `--inspect` 核对版本、加载器和目标目录。用户指定游戏目录时，传入 `--root`。否则让工具查找 PCL 游戏目录。发现多个候选时，依据用户已给出的路径选择，目标仍不明确时请用户选择。非交互执行用 `--root` 传入最终目录。
-3. 去掉 `--inspect` 执行安装。遇到同名实例时先确认是否已经装好，需并存时用 `--name`。Forge 或 NeoForge 需要指定 Java 时，使用 `--java` 传入实际的 `java.exe`。
+3. 去掉 `--inspect` 执行安装。遇到同名实例时先确认是否已经装好，需并存时用 `--name`。Forge 或 NeoForge 使用 v0.2.1 或更新的安装器自动查找所需版本的 Java。需要手动选择时，用 `--java` 传入实际的 `java.exe`。安装原版、Fabric 或 Quilt 时直接继续安装。
 
 ```powershell
 $installerDir = '<安装器实际目录>'

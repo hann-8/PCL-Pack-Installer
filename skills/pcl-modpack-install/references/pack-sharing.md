@@ -13,7 +13,7 @@
 
 优先生成一份直接可安装的 `.zip`，根目录包含 `manifest.json` 和 `overrides/`。已有 PCL Pack Installer 的朋友可以把它原样拖到 `Start.cmd`。原包名称和版本继续与上游对应，安装显示名称可通过 `--name` 指定。
 
-需要附带工具时，在外层 ZIP 里同时放入上述整合包 ZIP、项目 Release 的便携安装器和 `Install.cmd`。用 Release 的 SHA-256 校验工具包。`Install.cmd` 通过相对自身目录的路径调用 `PCL-Pack-Installer.exe`，把内层整合包 ZIP 路径传给它。保留 PCL 目录自动发现，给联机实例取一个独立名称。说明中写清 Windows、PCL、所需 Java，以及解压后双击 `Install.cmd` 的步骤。
+需要附带工具时，在外层 ZIP 里同时放入上述整合包 ZIP、项目 Release 的便携安装器和 `Install.cmd`。用 Release 的 SHA-256 校验工具包。`Install.cmd` 通过相对自身目录的路径调用 `PCL-Pack-Installer.exe`，把内层整合包 ZIP 路径传给它。保留 PCL 目录自动发现，给联机实例取一个独立名称。Forge 和 NeoForge 包随附 v0.2.1 或更新的安装器，由工具自动查找 Java。说明中写清 Windows、PCL 和所需的 Java 主版本，朋友解压后双击 `Install.cmd`。
 
 ## 校验与交付
 
