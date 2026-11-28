@@ -149,40 +149,6 @@ func libraryDownloads(document versionDocument, root, libraryDir, reuse string, 
 	return items, nil
 }
 
-func javaFor(ctx context.Context, major int, launcherDir, explicit string) (string, error) {
-	var candidates []string
-	if explicit != "" {
-		candidates = []string{explicit}
-	} else {
-		if log, err := os.ReadFile(filepath.Join(launcherDir, "PCL", "Log1.txt")); err == nil {
-			pattern := regexp.MustCompile(fmt.Sprintf("\\[ModJava\\] - Java %d\\b.*?[：:]([^\\r\\n]+)", major))
-			for _, match := range pattern.FindAllStringSubmatch(string(log), -1) {
-				candidates = append(candidates, filepath.Join(strings.TrimSpace(match[1]), "java.exe"))
-			}
-		}
-		if home := os.Getenv("JAVA_HOME"); home != "" {
-			candidates = append(candidates, filepath.Join(home, "bin", "java.exe"))
-		}
-		if java, err := exec.LookPath("java"); err == nil {
-			candidates = append(candidates, java)
-		}
-	}
-	version := regexp.MustCompile(fmt.Sprintf("\\bversion \"(?:1\\.)?%d[.\"+-]", major))
-	for _, candidate := range candidates {
-		path, err := filepath.Abs(candidate)
-		if err != nil || !regularFile(path) {
-			continue
-		}
-		check, cancel := context.WithTimeout(ctx, 12*time.Second)
-		output, err := exec.CommandContext(check, path, "-version").CombinedOutput()
-		cancel()
-		if err == nil && version.Match(output) {
-			return path, nil
-		}
-	}
-	return "", fmt.Errorf("找不到 Java %d。请通过 --java 指定对应的 java.exe", major)
-}
-
 func jarProfiles(file string) (versionDocument, versionDocument, error) {
 	z, err := zip.OpenReader(file)
 	if err != nil {
@@ -218,7 +184,7 @@ func checkLoaderBase(child versionDocument, minecraft string) error {
 	return nil
 }
 
-func installLoader(ctx context.Context, d *downloader, p *modpack, base versionDocument, stage string, location pclLocation, major int, explicitJava string) (versionDocument, error) {
+func installLoader(ctx context.Context, d *downloader, p *modpack, base versionDocument, stage string, location pclLocation, java string) (versionDocument, error) {
 	v := p.loaderVersion
 	if err := versionPart(v); err != nil {
 		return nil, err
@@ -234,10 +200,6 @@ func installLoader(ctx context.Context, d *downloader, p *modpack, base versionD
 		var profile versionDocument
 		err := d.json(ctx, api+p.minecraft+"/"+v+"/profile/json", nil, "", "", &profile)
 		return profile, err
-	}
-	java, err := javaFor(ctx, major, location.launcherDir(), explicitJava)
-	if err != nil {
-		return nil, err
 	}
 	address := fmt.Sprintf("https://maven.neoforged.net/releases/net/neoforged/neoforge/%s/neoforge-%s-installer.jar", v, v)
 	if p.loader == "forge" {
@@ -464,7 +426,7 @@ func writeProfile(document versionDocument, filename string) error {
 	return os.WriteFile(filename, append(data, '\n'), 0644)
 }
 
-func prepareGame(ctx context.Context, d *downloader, location pclLocation, stage, instance, name, minecraft string, pack *modpack, javaPath string) (int, error) {
+func prepareGame(ctx context.Context, d *downloader, location pclLocation, stage, instance, name, minecraft string, pack *modpack, explicitJava string) (int, error) {
 	var catalog struct{ Versions []artifact }
 	if err := d.json(ctx, mojangManifest, nil, "", "", &catalog); err != nil {
 		return 0, err
@@ -494,6 +456,15 @@ func prepareGame(ctx context.Context, d *downloader, location pclLocation, stage
 	if java.MajorVersion == 0 {
 		java.MajorVersion = 8
 	}
+	var javaPath string
+	runsInstaller := pack != nil && (pack.loader == "neoforge" || pack.loader == "forge")
+	if runsInstaller {
+		javaPath, err = javaFor(ctx, java.MajorVersion, location, explicitJava)
+		if err != nil {
+			return 0, err
+		}
+		fmt.Printf("安装使用 Java %d · %s\n", java.MajorVersion, javaPath)
+	}
 	jar := download{root: instance, target: filepath.Join(instance, name+".jar"), urls: []string{game.Client.URL}, size: game.Client.Size, checksum: game.Client.SHA1}
 	candidates, _ := filepath.Glob(filepath.Join(location.gameDir, "versions", "*", "*.jar"))
 	for _, candidate := range candidates {
@@ -507,7 +478,7 @@ func prepareGame(ctx context.Context, d *downloader, location pclLocation, stage
 	}
 	var child versionDocument
 	if pack != nil && pack.loader != "" {
-		if pack.loader == "neoforge" || pack.loader == "forge" {
+		if runsInstaller {
 			vanilla := filepath.Join(stage, "versions", minecraft)
 			if err := os.MkdirAll(vanilla, 0755); err != nil {
 				return 0, err
@@ -520,7 +491,7 @@ func prepareGame(ctx context.Context, d *downloader, location pclLocation, stage
 				return 0, err
 			}
 		}
-		child, err = installLoader(ctx, d, pack, base, stage, location, java.MajorVersion, javaPath)
+		child, err = installLoader(ctx, d, pack, base, stage, location, javaPath)
 		if err != nil {
 			return 0, err
 		}
