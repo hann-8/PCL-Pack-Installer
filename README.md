@@ -2,10 +2,12 @@
 
 给 Plain Craft Launcher（PCL）用的 Windows x64 便携安装器。它查找本机的 PCL 游戏目录，准备 Minecraft Java 原版、加载器和整合包文件，再生成 PCL 可以启动的独立版本。
 
+便携包内的 `PCL-Pack-Installer.exe` 可直接运行。安装整合包时准备好 PCL 和对应版本的 Java。
+
 ## 快速开始
 
-1. 下载 `PCL-Pack-Installer-v*-windows-x64.zip`，解压整个文件夹。解压到任意位置均可，常用时可放在 PCL 旁边的 `Tools\PCL-Pack-Installer` 下。保留 `Start.cmd` 和 `runtime` 的相对位置。 [下载便携版](https://github.com/hann-8/PCL-Pack-Installer/releases/latest)
-2. 把 CurseForge ZIP 或 Modrinth `.mrpack` 拖到 `Start.cmd` 上。也可以双击后粘贴整合包路径，或者输入 `1.21.1` 这样的原版版本号。
+1. 下载并解压 `PCL-Pack-Installer-v*-windows-x64.zip`。便携工具可以放在任意位置。 [下载便携版](https://github.com/hann-8/PCL-Pack-Installer/releases/latest)
+2. **把下载的整合包 `.zip` 原样拖到 `Start.cmd` 上。** 例如 `ftb-oceanblock-2-1.23.0.zip`，里面通常有 `manifest.json` 和 `overrides/`。
 3. 工具自动扫描本机 PCL 游戏目录。只有一个目标时直接使用，有多个目标时在终端输入对应序号。
 4. 安装完成后打开 PCL 的「版本选择」，选中新版本并启动。整合包按名称和版本号创建独立目录。
 
@@ -18,9 +20,7 @@ PCL2/
 └─ Tools/
    └─ PCL-Pack-Installer/
       ├─ Start.cmd
-      ├─ install.py
-      ├─ pcl_paths.py
-      └─ runtime/
+      └─ PCL-Pack-Installer.exe
 ```
 
 ## 安装到哪套 PCL
@@ -42,9 +42,16 @@ PCL2/
 
 同名版本保留已有目录。如需并存，用 `--name` 为新实例指定另一个名称。
 
+## 分享同款整合包
+
+- 朋友已有安装器时，发同款整合包 ZIP，朋友原样拖到 `Start.cmd`。
+- 随包提供安装器时，压缩包中放好同款整合包、便携安装器和 `Install.cmd`。朋友解压后双击 `Install.cmd`。
+
+用 Codex 打包时可以沿用项目技能里的流程，包括锁定同版本依赖、合并汉化和校验模组文件。 [联机打包流程](https://github.com/hann-8/PCL-Pack-Installer/blob/codex-skill/skills/pcl-modpack-install/references/pack-sharing.md)
+
 ## 命令行
 
-在解压后的工具目录打开 PowerShell。
+`.mrpack` 也可拖到 `Start.cmd`。双击 `Start.cmd` 则可以粘贴整合包路径或输入原版版本号。需要指定目标等选项时，在工具目录打开 PowerShell。
 
 ```powershell
 # 显示整合包内容和安装目标
@@ -57,15 +64,15 @@ PCL2/
 .\Start.cmd '1.21.1'
 ```
 
-用 `--help` 查看 `--name`、`--java`、`--ftb-pack` 和 `--reuse-files` 等参数。脚本调用可直接运行 `runtime\python.exe -X utf8 install.py`，便于读取退出码。
+用 `--help` 查看 `--name`、`--java`、`--ftb-pack` 和 `--reuse-files` 等参数。脚本可以直接调用 `PCL-Pack-Installer.exe` 来读取退出码。
 
 ## 构建便携包
 
-在 Windows 上使用 Python 3.13，在源码目录执行以下命令。脚本会校验官方嵌入式 Python 的 SHA-256，并在 `dist` 生成便携 ZIP 和校验文件。
+使用 Go 1.25 或更新版本在 Windows 上构建。在源码目录运行下面的命令，脚本会在 `dist` 生成 Windows x64 便携 ZIP 和校验文件。
 
 ```powershell
-python -X utf8 -m unittest discover -s tests
-python -X utf8 build_release.py
+go test ./...
+.\build_release.ps1
 ```
 
 校验下载文件时，可用 `Get-FileHash -Algorithm SHA256` 计算 ZIP 哈希，对照 Release 里的 `.sha256` 文件。
@@ -74,4 +81,4 @@ python -X utf8 build_release.py
 
 本项目是独立工具。PCL 负责账号登录、版本选择和游戏启动。 [PCL 上游项目](https://github.com/Meloong-Git/PCL)
 
-本项目源码使用 MIT 许可证。便携包内的 Python 及随附组件使用自身的发行许可证，见包内的 `runtime/LICENSE.txt`。 [MIT 许可证](LICENSE) · [Python 发行页](https://www.python.org/downloads/release/python-31317/)
+本项目源码使用 MIT 许可证。便携包中的 Go 许可证见 `LICENSE-Go.txt`。 [MIT 许可证](LICENSE)
