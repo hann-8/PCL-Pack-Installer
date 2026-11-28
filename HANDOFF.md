@@ -11,4 +11,4 @@
 
 ## Codex 技能发布
 
-`codex-skill` 分支的 `skills/pcl-modpack-install` 是公开发行源。技能使用各电脑实际的工具和游戏路径，并从 Release 获取便携包。修改技能后使用 `skill-creator` 的 `quick_validate.py` 检查目录，再用技能安装器试装此分支。
+`codex-skill` 分支的 `skills/pcl-modpack-install` 是公开发行源。技能使用便携 EXE 和各电脑实际的游戏路径。`references/pack-sharing.md` 保留了同款整合包 ZIP 和联机一键包的打包流程。修改技能后使用 `skill-creator` 的 `quick_validate.py` 检查目录，再用技能安装器试装此分支。

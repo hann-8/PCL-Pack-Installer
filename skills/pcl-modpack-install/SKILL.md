@@ -1,6 +1,6 @@
 ---
 name: pcl-modpack-install
-description: 在 Windows 上为 PCL 下载并安装 Minecraft Java 原版或整合包。用于用户提供 CurseForge ZIP、Modrinth MRPACK、官方整合包链接，或要求安装指定原版版本的情况。
+description: 在 Windows 上为 PCL 安装 Minecraft Java 原版和 CurseForge ZIP 或 Modrinth MRPACK 整合包，并把已装的同款整合包打包给朋友联机。
 ---
 
 # PCL 整合包安装
@@ -9,7 +9,7 @@ description: 在 Windows 上为 PCL 下载并安装 Minecraft Java 原版或整�
 
 ## 定位安装器
 
-优先复用已有的 PCL Pack Installer 目录。可从用户提供的位置、当前项目和 PCL 目录旁的 `Tools\PCL-Pack-Installer` 查找。完整目录包含 `install.py`、`pcl_paths.py` 和 `runtime\python.exe`。
+优先复用已有的 `PCL-Pack-Installer.exe`。可从用户提供的位置、当前项目和 PCL 目录旁的 `Tools\PCL-Pack-Installer` 查找。便携目录中还提供了拖拽入口 `Start.cmd`。
 
 首次使用时，从项目 Release 获取 Windows x64 便携 ZIP 和对应的 `.sha256`。用 `Get-FileHash -Algorithm SHA256` 对照校验值后，将完整目录解压到便于复用的位置。 [安装器发布页](https://github.com/hann-8/PCL-Pack-Installer/releases/latest)
 
@@ -23,12 +23,15 @@ description: 在 Windows 上为 PCL 下载并安装 Minecraft Java 原版或整�
 $installerDir = '<安装器实际目录>'
 $source = '<ZIP 或 MRPACK 路径，或 Minecraft 原版版本号>'
 $gameDir = '<已确认的 PCL 游戏目录>'
-$runtime = Join-Path $installerDir 'runtime\python.exe'
-$entry = Join-Path $installerDir 'install.py'
-& $runtime -X utf8 $entry $source --inspect --root $gameDir
-& $runtime -X utf8 $entry $source --root $gameDir
+$exe = Join-Path $installerDir 'PCL-Pack-Installer.exe'
+& $exe $source --inspect --root $gameDir
+& $exe $source --root $gameDir
 ```
 
 FTB 发布的 CurseForge 包可用 FTB 官方同版本清单按项目 ID 和文件 ID 匹配。需要时用 `--ftb-pack` 指定 FTB 包 ID。其他 CurseForge 包可用用户自己的 `CURSEFORGE_API_KEY` 取得公开链接。发现缺少必需文件时，报告文件 ID，并通过作者发布页或 CurseForge App 获取。Modrinth MRPACK 使用清单给出的地址和校验值。
 
 安装后核对版本目录中的 JSON 和 JAR、Minecraft 和加载器版本，以及 `PCL\Setup.ini` 中的版本隔离。告诉用户 PCL 要选择的版本名、所需 Java，以及确认时发现的缺失项。用户通过 PCL 完成账号登录和启动。
+
+## 分享同款整合包
+
+用户要把同版本、模组和汉化分享给朋友时，按此流程生成可直接拖到 `Start.cmd` 的整合包 ZIP，或附带安装器的一键包。 [制作同款联机整合包](references/pack-sharing.md)
