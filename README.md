@@ -2,7 +2,7 @@
 
 给 Plain Craft Launcher（PCL）用的 Windows x64 便携安装器。它查找本机的 PCL 游戏目录，准备 Minecraft Java 原版、加载器和整合包文件，再生成 PCL 可以启动的独立版本。
 
-便携包内的 `PCL-Pack-Installer.exe` 可直接运行。安装整合包时准备好 PCL 和对应版本的 Java。
+便携包内的 `PCL-Pack-Installer.exe` 可直接在 Windows 上运行。用 PCL 启动游戏时需要对应版本的 Java。
 
 ## 快速开始
 
@@ -38,7 +38,9 @@ PCL2/
 | 其他 CurseForge ZIP | 使用自己的 `CURSEFORGE_API_KEY` 读取公开下载元数据。缺少必需文件时，按提示从作者下载页或 CurseForge App 获取 |
 | Modrinth `.mrpack` | 使用索引中的下载地址和校验值，应用客户端覆盖文件 |
 
-支持清单中明确指定的 Fabric、Quilt、Forge 或 NeoForge 版本。Forge 和 NeoForge 需要可用的官方客户端安装器及对应的 Java。工具优先使用目标 PCL 探测到的 Java，也支持 `JAVA_HOME`、`PATH` 和 `--java`。
+支持清单中明确指定的 Fabric、Quilt、Forge 或 NeoForge 版本。Forge 和 NeoForge 在安装阶段需要运行官方客户端安装器。工具根据 Minecraft 版本选择所需的 Java 主版本，优先检查目标 PCL 的日志、`JAVA_HOME`、`PATH` 和 Windows 注册表，再递归查找常见安装目录及可访问的本地磁盘。解压到自定义目录的 Java 也能自动找到。需要手动选择时，可用 `--java` 传入完整的 `java.exe` 路径。
+
+原版、Fabric、Quilt 的安装及 `--inspect` 无需查找或运行 Java。
 
 同名版本保留已有目录。如需并存，用 `--name` 为新实例指定另一个名称。
 

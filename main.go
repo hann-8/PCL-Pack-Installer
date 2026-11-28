@@ -13,7 +13,8 @@ import (
 	"strings"
 )
 
-const releaseVersion = "0.2.0"
+const releaseVersion = "0.2.1"
+const installStagePrefix = ".pcl-pack-"
 
 var versionPattern = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._+-]{0,79}$")
 
@@ -28,7 +29,7 @@ func parseOptions(args []string) (installOptions, error) {
 	flags := flag.NewFlagSet("PCL-Pack-Installer", flag.ContinueOnError)
 	flags.StringVar(&opts.root, "root", "", "直接使用指定的 PCL 游戏目录")
 	flags.StringVar(&opts.name, "name", "", "PCL 版本列表中显示的名称")
-	flags.StringVar(&opts.java, "java", "", "加载器安装时使用的 java.exe")
+	flags.StringVar(&opts.java, "java", "", "覆盖 Forge 或 NeoForge 自动找到的 java.exe")
 	flags.StringVar(&opts.reuse, "reuse-files", "", "从本地实例目录复用校验值匹配的文件")
 	flags.Int64Var(&opts.ftbID, "ftb-pack", 0, "FTB 官方整合包 ID")
 	flags.BoolVar(&opts.inspect, "inspect", false, "查看整合包和目标目录")
@@ -193,7 +194,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	stage, err := os.MkdirTemp(gameRoot, ".pcl-pack-")
+	stage, err := os.MkdirTemp(gameRoot, installStagePrefix)
 	if err != nil {
 		return err
 	}

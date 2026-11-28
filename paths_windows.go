@@ -130,10 +130,10 @@ func pclFilename(name string) bool {
 		strings.HasPrefix(stem, "pclce") || strings.HasPrefix(stem, "pclcommunityedition")
 }
 
-func scanDrive(ctx context.Context, drive string) []string {
-	systemRoot := os.Getenv("SystemRoot")
-	pending := []string{drive}
-	var found []string
+// walkLocalDirectories visits real directories on a local volume and stops when visit succeeds.
+func walkLocalDirectories(ctx context.Context, root string, skip []string, visit func(string, []os.DirEntry) bool) {
+	systemRoot := filepath.Clean(os.Getenv("SystemRoot"))
+	pending := []string{root}
 	for len(pending) != 0 && ctx.Err() == nil {
 		folder := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
@@ -143,25 +143,42 @@ func scanDrive(ctx context.Context, drive string) []string {
 		}
 		entries, _ := handle.ReadDir(-1)
 		handle.Close()
+		if visit(folder, entries) {
+			return
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() || entry.Type()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+				continue
+			}
+			name := strings.ToLower(entry.Name())
+			switch name {
+			case "$recycle.bin", "system volume information", "windowsapps":
+				continue
+			}
+			if slices.Contains(skip, name) || strings.HasPrefix(name, installStagePrefix) {
+				continue
+			}
+			child := filepath.Join(folder, entry.Name())
+			if !strings.EqualFold(systemRoot, child) {
+				pending = append(pending, child)
+			}
+		}
+	}
+}
+
+func scanDrive(ctx context.Context, drive string) []string {
+	var found []string
+	walkLocalDirectories(ctx, drive, []string{".git", "node_modules", ".build-tools"}, func(folder string, entries []os.DirEntry) bool {
 		var named, others []string
 		hasConfig := false
 		for _, entry := range entries {
 			name := entry.Name()
-			key := strings.ToLower(name)
 			if entry.Type()&(os.ModeSymlink|os.ModeIrregular) != 0 {
 				continue
 			}
 			if entry.IsDir() {
-				switch key {
-				case "$recycle.bin", "system volume information", "windowsapps", ".git", "node_modules", ".build-tools":
-					continue
-				}
-				child := filepath.Join(folder, name)
-				if systemRoot == "" || !strings.EqualFold(systemRoot, child) {
-					pending = append(pending, child)
-					hasConfig = hasConfig || key == "pcl"
-				}
-			} else if strings.HasSuffix(key, ".exe") {
+				hasConfig = hasConfig || strings.EqualFold(name, "PCL")
+			} else if strings.EqualFold(filepath.Ext(name), ".exe") {
 				if pclFilename(name) {
 					named = append(named, name)
 				} else {
@@ -179,14 +196,14 @@ func scanDrive(ctx context.Context, drive string) []string {
 				break
 			}
 		}
-	}
+		return false
+	})
 	return found
 }
 
-func localLaunchers(ctx context.Context) []string {
+func localDriveRoots() []string {
 	mask, _, _ := getLogicalDrives.Call()
-	replies := make(chan []string, 26)
-	count := 0
+	var roots []string
 	for letter := 0; letter < 26; letter++ {
 		if mask&(1<<letter) == 0 {
 			continue
@@ -195,12 +212,20 @@ func localLaunchers(ctx context.Context) []string {
 		wide, _ := syscall.UTF16PtrFromString(root)
 		kind, _, _ := getDriveType.Call(uintptr(unsafe.Pointer(wide)))
 		if kind == 2 || kind == 3 {
-			count++
-			go func() { replies <- scanDrive(ctx, root) }()
+			roots = append(roots, root)
 		}
 	}
+	return roots
+}
+
+func localLaunchers(ctx context.Context) []string {
+	roots := localDriveRoots()
+	replies := make(chan []string, len(roots))
+	for _, root := range roots {
+		go func() { replies <- scanDrive(ctx, root) }()
+	}
 	var found []string
-	for range count {
+	for range roots {
 		found = append(found, <-replies...)
 	}
 	slices.Sort(found)
@@ -208,10 +233,14 @@ func localLaunchers(ctx context.Context) []string {
 }
 
 func registryBytes(path, name string) ([]byte, uint32) {
+	return registryValue(syscall.HKEY_CURRENT_USER, path, name, 0)
+}
+
+func registryValue(root syscall.Handle, path, name string, view uint32) ([]byte, uint32) {
 	p, _ := syscall.UTF16PtrFromString(path)
 	n, _ := syscall.UTF16PtrFromString(name)
 	var handle syscall.Handle
-	if err := syscall.RegOpenKeyEx(syscall.HKEY_CURRENT_USER, p, 0, syscall.KEY_QUERY_VALUE, &handle); err != nil {
+	if err := syscall.RegOpenKeyEx(root, p, 0, syscall.KEY_QUERY_VALUE|view, &handle); err != nil {
 		return nil, 0
 	}
 	defer syscall.RegCloseKey(handle)
@@ -227,7 +256,10 @@ func registryBytes(path, name string) ([]byte, uint32) {
 }
 
 func registryText(path, name string) string {
-	b, kind := registryBytes(path, name)
+	return registryString(registryBytes(path, name))
+}
+
+func registryString(b []byte, kind uint32) string {
 	if (kind != syscall.REG_SZ && kind != syscall.REG_EXPAND_SZ) || len(b) < 2 {
 		return ""
 	}
