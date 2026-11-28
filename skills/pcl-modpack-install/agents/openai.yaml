@@ -1,0 +1,3 @@
+interface:
+  display_name: "PCL 整合包安装"
+  short_description: "在 Windows 上为 PCL 安装 Minecraft 原版或整合包"

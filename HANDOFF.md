@@ -8,3 +8,7 @@
 - 修改路径发现时运行 `python -X utf8 -m unittest discover -s tests`，再从 PCL 目录之外运行 `install.py` 的 `--inspect` 检查候选和所选结果。更新版本时同步 `install.py` 的 `VERSION`、Git 标签和 Release。
 
 仓库为 `hann-8/PCL-Pack-Installer`。发布包和下载校验值见 GitHub 的 Release 页面。
+
+## Codex 技能发布
+
+`codex-skill` 分支的 `skills/pcl-modpack-install` 是公开发行源。技能使用各电脑实际的工具和游戏路径，并从 Release 获取便携包。修改技能后使用 `skill-creator` 的 `quick_validate.py` 检查目录，再用技能安装器试装此分支。

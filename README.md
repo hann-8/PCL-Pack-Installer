@@ -70,6 +70,16 @@ python -X utf8 build_release.py
 
 校验下载文件时，可用 `Get-FileHash -Algorithm SHA256` 计算 ZIP 哈希，对照 Release 里的 `.sha256` 文件。
 
+## Codex 技能
+
+Codex 可以通过 `pcl-modpack-install` 调用便携安装器。把下面这行发给 Codex 安装技能。 [技能目录](skills/pcl-modpack-install)
+
+```text
+$skill-installer https://github.com/hann-8/PCL-Pack-Installer/tree/codex-skill/skills/pcl-modpack-install
+```
+
+安装后可附上整合包，发送「用 `$pcl-modpack-install` 帮我装进 PCL」。
+
 ## 项目与许可证
 
 本项目是独立工具。PCL 负责账号登录、版本选择和游戏启动。 [PCL 上游项目](https://github.com/Meloong-Git/PCL)
