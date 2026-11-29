@@ -1,6 +1,6 @@
 ---
 name: pcl-modpack-install
-description: 在 Windows 上为 PCL 安装 Minecraft Java 原版和 CurseForge ZIP 或 Modrinth MRPACK 整合包，并把已装的同款整合包打包给朋友联机。
+description: 在 Windows 上为 PCL 安装 Minecraft Java 原版、CurseForge ZIP 或 Modrinth MRPACK，制作同款联机整合包并导出已安装版本的完整离线快照。
 ---
 
 # PCL 整合包安装
@@ -30,8 +30,10 @@ $exe = Join-Path $installerDir 'PCL-Pack-Installer.exe'
 
 FTB 发布的 CurseForge 包可用 FTB 官方同版本清单按项目 ID 和文件 ID 匹配。需要时用 `--ftb-pack` 指定 FTB 包 ID。其他 CurseForge 包可用用户自己的 `CURSEFORGE_API_KEY` 取得公开链接。发现缺少必需文件时，报告文件 ID，并通过作者发布页或 CurseForge App 获取。Modrinth MRPACK 使用清单给出的地址和校验值。
 
+v0.3.0 起在线安装默认先查找支持的国内镜像，缺文件时回退上游。模组依赖继续使用清单提供的来源。
+
 安装后核对版本目录中的 JSON 和 JAR、Minecraft 和加载器版本，以及 `PCL\Setup.ini` 中的版本隔离。告诉用户 PCL 要选择的版本名、所需 Java，以及确认时发现的缺失项。用户通过 PCL 完成账号登录和启动。
 
 ## 分享同款整合包
 
-用户要把同版本、模组和汉化分享给朋友时，按此流程生成可直接拖到 `Start.cmd` 的整合包 ZIP，或附带安装器的一键包。 [制作同款联机整合包](references/pack-sharing.md)
+用 `Start.cmd` 安装普通整合包 ZIP 时走在线下载。需要随包带齐游戏文件时，从已安装的实例导出完整快照，解压后双击 `Install.cmd` 导入。 [制作同款联机包和离线快照](references/pack-sharing.md)
