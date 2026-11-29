@@ -13,15 +13,17 @@ import (
 	"strings"
 )
 
-const releaseVersion = "0.2.1"
+const releaseVersion = "0.3.0"
 const installStagePrefix = ".pcl-pack-"
 
 var versionPattern = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._+-]{0,79}$")
 
 type installOptions struct {
 	source, root, name, java, reuse string
+	output                          string
 	ftbID                           int64
 	inspect, version                bool
+	offline, exportOffline          bool
 }
 
 func parseOptions(args []string) (installOptions, error) {
@@ -34,6 +36,9 @@ func parseOptions(args []string) (installOptions, error) {
 	flags.Int64Var(&opts.ftbID, "ftb-pack", 0, "FTB 官方整合包 ID")
 	flags.BoolVar(&opts.inspect, "inspect", false, "查看整合包和目标目录")
 	flags.BoolVar(&opts.version, "version", false, "显示版本")
+	flags.BoolVar(&opts.offline, "offline", false, "导入已解压的离线包 PackData 目录")
+	flags.BoolVar(&opts.exportOffline, "export-offline", false, "把已安装的独立版本导出为一键离线 ZIP")
+	flags.StringVar(&opts.output, "output", "", "离线导出 ZIP 的输出路径")
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), "用法  PCL-Pack-Installer.exe [整合包 ZIP / MRPACK 或原版版本号] [选项]")
 		flags.PrintDefaults()
@@ -47,7 +52,7 @@ func parseOptions(args []string) (installOptions, error) {
 			name, _, assigned := strings.Cut(strings.TrimLeft(arg, "-"), "=")
 			if !assigned {
 				switch name {
-				case "root", "name", "java", "reuse-files", "ftb-pack":
+				case "root", "name", "java", "reuse-files", "ftb-pack", "output":
 					if i+1 < len(args) {
 						i++
 						switches = append(switches, args[i])
@@ -125,6 +130,15 @@ func run(ctx context.Context, args []string) error {
 		return nil
 	}
 	reader := bufio.NewReader(os.Stdin)
+	if opts.exportOffline {
+		if opts.offline || opts.inspect || opts.source == "" || opts.output == "" {
+			return fmt.Errorf("导出时请指定版本目录、--export-offline、--output 及可选的 --name")
+		}
+		return exportOfflinePack(ctx, opts.source, opts.output, opts.name)
+	}
+	if opts.offline {
+		return importOfflinePack(ctx, reader, opts)
+	}
 	if opts.source == "" {
 		opts.source, err = ask(reader, "把整合包 ZIP 拖到窗口，或输入原版 Minecraft 版本号，然后回车\n> ")
 		if err != nil {
@@ -179,6 +193,18 @@ func run(ctx context.Context, args []string) error {
 	if opts.inspect {
 		return nil
 	}
+	return installAt(ctx, location, name, func(location pclLocation, stage, instance string) (int, error) {
+		fmt.Println("下载源 · BMCLAPI、中国科大镜像、阿里云 Maven 优先，失败时回退上游")
+		java, err := prepareInstance(ctx, newDownloader(), location, stage, instance, name, minecraft, pack, opts)
+		if err != nil {
+			return 0, err
+		}
+		return java, writeIsolation(instance, pack)
+	})
+}
+
+func installAt(ctx context.Context, location pclLocation, name string, prepare func(pclLocation, string, string) (int, error)) error {
+	target := filepath.Join(location.gameDir, "versions", name)
 	if err := checkNewTarget(target); err != nil {
 		return err
 	}
@@ -204,12 +230,8 @@ func run(ctx context.Context, args []string) error {
 	if err := os.Mkdir(instance, 0755); err != nil {
 		return err
 	}
-	d := newDownloader()
-	java, err := prepareInstance(ctx, d, location, stage, instance, name, minecraft, pack, opts)
+	java, err := prepare(location, stage, instance)
 	if err != nil {
-		return err
-	}
-	if err := writeIsolation(instance, pack); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
