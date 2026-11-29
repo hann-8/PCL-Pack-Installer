@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math"
@@ -95,7 +96,7 @@ func mavenPath(coordinate string) (string, error) {
 	return fmt.Sprintf("%s/%s/%s/%s-%s%s.%s", strings.ReplaceAll(parts[0], ".", "/"), parts[1], parts[2], parts[1], parts[2], classifier, extension), nil
 }
 
-func libraryDownloads(document versionDocument, root, libraryDir, reuse string, allPlatforms bool) ([]download, error) {
+func libraryDownloads(document versionDocument, root, libraryDir, reuse string, allPlatforms, includeLocal bool) ([]download, error) {
 	libraries, err := field[[]library](document, "libraries")
 	if err != nil {
 		return nil, err
@@ -126,7 +127,7 @@ func libraryDownloads(document versionDocument, root, libraryDir, reuse string, 
 			}
 		}
 		for _, part := range parts {
-			if part.URL == "" && !allPlatforms {
+			if part.URL == "" && !includeLocal {
 				continue
 			}
 			relative, err := relativePath(part.Path)
@@ -184,6 +185,71 @@ func checkLoaderBase(child versionDocument, minecraft string) error {
 	return nil
 }
 
+func downloadLoaderInstaller(ctx context.Context, d *downloader, pack *modpack, stage string) (string, error) {
+	version := pack.loaderVersion
+	address := fmt.Sprintf("https://maven.neoforged.net/releases/net/neoforged/neoforge/%s/neoforge-%s-installer.jar", version, version)
+	if pack.loader == "forge" {
+		coordinate := pack.minecraft + "-" + version
+		address = fmt.Sprintf("https://maven.minecraftforge.net/net/minecraftforge/forge/%s/forge-%s-installer.jar", coordinate, coordinate)
+	}
+	jar := filepath.Join(stage, pack.loader+"-installer.jar")
+	item := download{root: stage, target: jar, urls: []string{address}}
+	var moduleErr error
+	if pack.loader == "neoforge" {
+		// The BMCLAPI Maven mirror carries Gradle metadata but not the .sha1 sidecar.
+		moduleURL := strings.TrimSuffix(address, "-installer.jar") + ".module"
+		moduleErr = d.read(ctx, downloadSources([]string{moduleURL}, true), nil, "", 1024*1024, func(data []byte) error {
+			var module struct {
+				Component struct{ Group, Module, Version string }
+				Variants  []struct {
+					Files []struct {
+						Name, URL, SHA256 string
+						Size              int64
+					}
+				}
+			}
+			if err := decodeJSON(data, &module); err != nil {
+				return err
+			}
+			filename := "neoforge-" + version + "-installer.jar"
+			if module.Component.Group == "net.neoforged" && module.Component.Module == "neoforge" && module.Component.Version == version {
+				for _, variant := range module.Variants {
+					for _, file := range variant.Files {
+						_, err := checksumHash(file.SHA256)
+						if file.Name == filename && file.URL == filename && file.Size > 0 && len(file.SHA256) == 64 && err == nil {
+							item.size, item.checksum = file.Size, file.SHA256
+							return nil
+						}
+					}
+				}
+			}
+			return fmt.Errorf("Gradle 元数据缺少对应安装器的 SHA-256")
+		})
+		if moduleErr == nil {
+			moduleErr = d.fetch(ctx, item)
+			if moduleErr == nil {
+				return jar, nil
+			}
+		}
+	}
+	item.size = 0
+	err := d.read(ctx, downloadSources([]string{address + ".sha1"}, true), nil, "", 1024, func(data []byte) error {
+		words := strings.Fields(string(data))
+		if len(words) == 0 || !sha1Pattern.MatchString(words[0]) {
+			return fmt.Errorf("加载器安装器的校验值无效")
+		}
+		item.checksum = words[0]
+		return nil
+	})
+	if err != nil {
+		return "", errors.Join(moduleErr, err)
+	}
+	if err := d.fetch(ctx, item); err != nil {
+		return "", errors.Join(moduleErr, err)
+	}
+	return jar, nil
+}
+
 func installLoader(ctx context.Context, d *downloader, p *modpack, base versionDocument, stage string, location pclLocation, java string) (versionDocument, error) {
 	v := p.loaderVersion
 	if err := versionPart(v); err != nil {
@@ -198,24 +264,22 @@ func installLoader(ctx context.Context, d *downloader, p *modpack, base versionD
 	}
 	if api != "" {
 		var profile versionDocument
-		err := d.json(ctx, api+p.minecraft+"/"+v+"/profile/json", nil, "", "", &profile)
+		address := api + p.minecraft + "/" + v + "/profile/json"
+		err := d.read(ctx, downloadSources([]string{address}, true), nil, "", 16*1024*1024, func(data []byte) error {
+			var candidate versionDocument
+			if err := decodeJSON(data, &candidate); err != nil {
+				return err
+			}
+			if err := checkLoaderBase(candidate, p.minecraft); err != nil {
+				return err
+			}
+			profile = candidate
+			return nil
+		})
 		return profile, err
 	}
-	address := fmt.Sprintf("https://maven.neoforged.net/releases/net/neoforged/neoforge/%s/neoforge-%s-installer.jar", v, v)
-	if p.loader == "forge" {
-		coordinate := p.minecraft + "-" + v
-		address = fmt.Sprintf("https://maven.minecraftforge.net/net/minecraftforge/forge/%s/forge-%s-installer.jar", coordinate, coordinate)
-	}
-	checksum, err := d.bytes(ctx, address+".sha1", nil, "", 1024)
+	jar, err := downloadLoaderInstaller(ctx, d, p, stage)
 	if err != nil {
-		return nil, err
-	}
-	words := strings.Fields(string(checksum))
-	if len(words) == 0 || !sha1Pattern.MatchString(words[0]) {
-		return nil, fmt.Errorf("加载器安装器的校验值无效")
-	}
-	jar := filepath.Join(stage, p.loader+"-installer.jar")
-	if err := d.fetch(ctx, download{root: stage, target: jar, urls: []string{address}, checksum: words[0]}); err != nil {
 		return nil, err
 	}
 	installation, profile, err := jarProfiles(jar)
@@ -229,7 +293,7 @@ func installLoader(ctx context.Context, d *downloader, p *modpack, base versionD
 	shared := filepath.Join(location.gameDir, "libraries")
 	var inputs []download
 	for i, doc := range []versionDocument{installation, profile, base} {
-		items, err := libraryDownloads(doc, stage, staged, shared, i == 0)
+		items, err := libraryDownloads(doc, stage, staged, shared, i == 0, i == 0)
 		if err != nil {
 			return nil, err
 		}
@@ -367,23 +431,19 @@ func mergedProfile(base, child versionDocument, name string) (versionDocument, e
 	return result, nil
 }
 
-func prepareAssets(ctx context.Context, d *downloader, base versionDocument, root string) error {
+func assetIndexDownload(base versionDocument, root string) (download, error) {
 	index, err := field[artifact](base, "assetIndex")
 	if err != nil {
-		return err
+		return download{}, err
 	}
 	if err := validName(index.ID); err != nil {
-		return fmt.Errorf("游戏版本缺少有效的资源索引")
+		return download{}, fmt.Errorf("游戏版本缺少有效的资源索引")
 	}
-	assets := filepath.Join(root, "assets")
-	indexFile := filepath.Join(assets, "indexes", index.ID+".json")
-	if err := d.fetch(ctx, download{root: root, target: indexFile, urls: []string{index.URL}, size: index.Size, checksum: index.SHA1}); err != nil {
-		return err
-	}
-	indexData, err := os.ReadFile(indexFile)
-	if err != nil {
-		return err
-	}
+	file := filepath.Join(root, "assets", "indexes", index.ID+".json")
+	return download{root: root, target: file, urls: []string{index.URL}, size: index.Size, checksum: index.SHA1}, nil
+}
+
+func assetDownloads(base versionDocument, root string, indexData []byte) ([]download, error) {
 	var assetIndex struct {
 		Objects map[string]struct {
 			Hash string
@@ -391,12 +451,13 @@ func prepareAssets(ctx context.Context, d *downloader, base versionDocument, roo
 		}
 	}
 	if err := decodeJSON(indexData, &assetIndex); err != nil {
-		return err
+		return nil, err
 	}
+	assets := filepath.Join(root, "assets")
 	items := make([]download, 0, len(assetIndex.Objects)+1)
 	for _, entry := range assetIndex.Objects {
 		if !sha1Pattern.MatchString(entry.Hash) {
-			return fmt.Errorf("资源清单的哈希值无效")
+			return nil, fmt.Errorf("资源清单的哈希值无效")
 		}
 		hash := strings.ToLower(entry.Hash)
 		items = append(items, download{
@@ -407,13 +468,32 @@ func prepareAssets(ctx context.Context, d *downloader, base versionDocument, roo
 	}
 	logging, err := field[struct{ Client struct{ File artifact } }](base, "logging")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if file := logging.Client.File; file.ID != "" {
 		if err := validName(file.ID); err != nil {
-			return err
+			return nil, err
 		}
 		items = append(items, download{root: root, target: filepath.Join(assets, "log_configs", file.ID), urls: []string{file.URL}, size: file.Size, checksum: file.SHA1})
+	}
+	return items, nil
+}
+
+func prepareAssets(ctx context.Context, d *downloader, base versionDocument, root string) error {
+	index, err := assetIndexDownload(base, root)
+	if err != nil {
+		return err
+	}
+	if err := d.fetch(ctx, index); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(index.target)
+	if err != nil {
+		return err
+	}
+	items, err := assetDownloads(base, root, data)
+	if err != nil {
+		return err
 	}
 	return d.fetchAll(ctx, "游戏资源", items)
 }
@@ -427,19 +507,23 @@ func writeProfile(document versionDocument, filename string) error {
 }
 
 func prepareGame(ctx context.Context, d *downloader, location pclLocation, stage, instance, name, minecraft string, pack *modpack, explicitJava string) (int, error) {
-	var catalog struct{ Versions []artifact }
-	if err := d.json(ctx, mojangManifest, nil, "", "", &catalog); err != nil {
-		return 0, err
-	}
 	var record artifact
-	for _, entry := range catalog.Versions {
-		if entry.ID == minecraft {
-			record = entry
-			break
+	sources := downloadSources([]string{mojangManifest}, true)
+	err := d.read(ctx, sources, nil, "", 32*1024*1024, func(data []byte) error {
+		var catalog struct{ Versions []artifact }
+		if err := decodeJSON(data, &catalog); err != nil {
+			return err
 		}
-	}
-	if record.ID == "" {
-		return 0, fmt.Errorf("Mojang 官方清单没有 Minecraft %s", minecraft)
+		for _, entry := range catalog.Versions {
+			if entry.ID == minecraft && entry.URL != "" && sha1Pattern.MatchString(entry.SHA1) {
+				record = entry
+				return nil
+			}
+		}
+		return fmt.Errorf("版本清单没有 Minecraft %s", minecraft)
+	})
+	if err != nil {
+		return 0, err
 	}
 	var base versionDocument
 	if err := d.json(ctx, record.URL, nil, "", record.SHA1, &base); err != nil {
@@ -503,7 +587,7 @@ func prepareGame(ctx context.Context, d *downloader, location pclLocation, stage
 	if err != nil {
 		return 0, err
 	}
-	libraries, err := libraryDownloads(profile, location.gameDir, filepath.Join(location.gameDir, "libraries"), "", false)
+	libraries, err := libraryDownloads(profile, location.gameDir, filepath.Join(location.gameDir, "libraries"), "", false, false)
 	if err != nil {
 		return 0, err
 	}

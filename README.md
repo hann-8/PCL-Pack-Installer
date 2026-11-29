@@ -44,12 +44,25 @@ PCL2/
 
 同名版本保留已有目录。如需并存，用 `--name` 为新实例指定另一个名称。
 
-## 分享同款整合包
+## 国内下载镜像
 
-- 朋友已有安装器时，发同款整合包 ZIP，朋友原样拖到 `Start.cmd`。
-- 随包提供安装器时，压缩包中放好同款整合包、便携安装器和 `Install.cmd`。朋友解压后双击 `Install.cmd`。
+在线安装默认优先使用 BMCLAPI、中国科大镜像和阿里云 Maven 镜像下载受支持的 Minecraft 资源、加载器和依赖库，并按文件校验值检查内容。镜像缺文件、连接失败或校验不符时，工具会尝试其他来源。NeoForge 安装器可用镜像的 Gradle 元数据进行 SHA-256 校验。 [BMCLAPI](https://bmclapidoc.bangbang93.com/) · [中国科大镜像](https://mirrors.ustc.edu.cn/) · [阿里云 Maven 镜像](https://developer.aliyun.com/mirror/maven/)
 
-用 Codex 打包时可以沿用项目技能里的流程，包括锁定同版本依赖、合并汉化和校验模组文件。 [联机打包流程](https://github.com/hann-8/PCL-Pack-Installer/blob/codex-skill/skills/pcl-modpack-install/references/pack-sharing.md)
+FTB、CurseForge 和 Modrinth 的模组按各自清单提供的下载地址取得。国内镜像的覆盖取决于具体文件。
+
+## 导出和导入离线包
+
+准备好一个使用独立启动配置的现代版本后，可在便携工具目录用 PowerShell 导出完整快照。将版本目录和输出路径改成你电脑上的实际位置。
+
+```powershell
+.\PCL-Pack-Installer.exe 'D:\Games\PCL\.minecraft\versions\整合包版本' --export-offline --output 'D:\Downloads\离线安装包.zip'
+```
+
+离线 ZIP 内置 `Install.cmd`、便携安装器、客户端 JAR、该版本引用的游戏库及资源，以及实例的模组、配置和资源包。解压整个 ZIP 后双击 `Install.cmd`，选定 PCL 游戏目录。工具在本地校验并复制文件。游戏启动仍由 PCL 和适配的 Java 负责。
+
+快照从版本文件和共用目录提取安装所需的内容。存档、服务器列表、日志、账号数据和启动器记录留在原机。完整游戏快照适用于个人备份与迁移。分享游戏文件需满足其许可条件。 [Minecraft EULA](https://www.minecraft.net/en-us/eula)
+
+用 Codex 安装或打包时可使用项目技能。 [整合包安装和打包流程](https://github.com/hann-8/PCL-Pack-Installer/blob/codex-skill/skills/pcl-modpack-install/references/pack-sharing.md)
 
 ## 命令行
 

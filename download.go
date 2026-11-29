@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -27,9 +28,10 @@ import (
 const userAgent = "PCL Pack Installer/" + releaseVersion + " (Minecraft modpack installation)"
 
 type downloader struct {
-	client *http.Client
-	mu     sync.Mutex
-	dirs   map[string]bool
+	client       *http.Client
+	mirrorClient *http.Client
+	mu           sync.Mutex
+	dirs         map[string]bool
 }
 
 func newDownloader() *downloader {
@@ -39,22 +41,26 @@ func newDownloader() *downloader {
 	transport.MaxIdleConnsPerHost = 16
 	transport.MaxConnsPerHost = 16
 	transport.ResponseHeaderTimeout = 30 * time.Second
-	return &downloader{
-		client: &http.Client{
-			Transport: transport,
-			Timeout:   3 * time.Minute,
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if req.URL.Scheme != "https" || len(via) >= 10 {
-					return fmt.Errorf("无效的下载重定向")
-				}
-				if req.URL.Host != via[0].URL.Host {
-					req.Header.Del("x-api-key")
-				}
-				return nil
-			},
+	client := &http.Client{
+		Transport: transport,
+		Timeout:   3 * time.Minute,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != "https" || len(via) >= 10 {
+				return fmt.Errorf("无效的下载重定向")
+			}
+			if req.URL.Host != via[0].URL.Host {
+				req.Header.Del("x-api-key")
+			}
+			return nil
 		},
-		dirs: make(map[string]bool),
 	}
+	mirrorTransport := transport.Clone()
+	mirrorTransport.DialContext = (&net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	mirrorTransport.TLSHandshakeTimeout = 8 * time.Second
+	mirrorTransport.ResponseHeaderTimeout = 12 * time.Second
+	mirrorClient := *client
+	mirrorClient.Transport = mirrorTransport
+	return &downloader{client: client, mirrorClient: &mirrorClient, dirs: make(map[string]bool)}
 }
 
 func proxyForWindows() func(*http.Request) (*url.URL, error) {
@@ -118,8 +124,8 @@ func retryable(err error) bool {
 	return status == 408 || status == 429 || status >= 500
 }
 
-func (d *downloader) open(ctx context.Context, rawURL string, body []byte, apiKey string) (*http.Response, error) {
-	address, err := url.Parse(rawURL)
+func (d *downloader) open(ctx context.Context, source downloadSource, body []byte, apiKey string) (*http.Response, error) {
+	address, err := url.Parse(source.url)
 	if err != nil || address.Scheme != "https" || address.Host == "" {
 		return nil, fmt.Errorf("下载地址必须使用 HTTPS")
 	}
@@ -138,18 +144,22 @@ func (d *downloader) open(ctx context.Context, rawURL string, body []byte, apiKe
 	if apiKey != "" {
 		req.Header.Set("x-api-key", apiKey)
 	}
-	res, err := d.client.Do(req)
+	client := d.client
+	if source.mirror {
+		client = d.mirrorClient
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		var wrapped *url.Error
 		if errors.As(err, &wrapped) {
 			err = wrapped.Err
 		}
-		return nil, fmt.Errorf("%s · %w", address.Hostname(), err)
+		return nil, err
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
 		res.Body.Close()
-		return nil, fmt.Errorf("%s · %w", address.Hostname(), httpStatus(res.StatusCode))
+		return nil, httpStatus(res.StatusCode)
 	}
 	return res, nil
 }
@@ -163,31 +173,56 @@ func waitRetry(ctx context.Context, duration time.Duration) {
 	}
 }
 
-func (d *downloader) bytes(ctx context.Context, address string, body []byte, key string, limit int64) ([]byte, error) {
-	var lastErr error
-	for attempt := 0; attempt < 3 && ctx.Err() == nil; attempt++ {
-		response, err := d.open(ctx, address, body, key)
-		if err == nil {
-			data, readErr := io.ReadAll(io.LimitReader(response.Body, limit+1))
-			response.Body.Close()
-			if readErr == nil {
-				if int64(len(data)) > limit {
-					return nil, fmt.Errorf("下载的数据超出大小限制")
-				}
-				return data, nil
+func trySources(ctx context.Context, sources []downloadSource, retries int, use func(downloadSource) error) error {
+	var failures []error
+	for _, source := range sources {
+		attempts := retries + 1
+		if source.mirror {
+			attempts = 1
+		}
+		var failure error
+		for attempt := 0; attempt < attempts && ctx.Err() == nil; attempt++ {
+			failure = use(source)
+			if failure == nil {
+				return nil
 			}
-			err = readErr
+			if !retryable(failure) || attempt+1 == attempts {
+				break
+			}
+			waitRetry(ctx, time.Duration(attempt+1)*500*time.Millisecond)
 		}
-		lastErr = err
-		if !retryable(err) || attempt == 2 {
-			break
+		if failure != nil {
+			if address, err := url.Parse(source.url); err == nil && address.Host != "" {
+				failure = fmt.Errorf("%s · %w", address.Hostname(), failure)
+			}
+			failures = append(failures, failure)
 		}
-		waitRetry(ctx, time.Duration(attempt+1)*time.Second)
 	}
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return ctx.Err()
 	}
-	return nil, lastErr
+	if len(failures) == 0 {
+		return fmt.Errorf("没有可用的下载地址")
+	}
+	return errors.Join(failures...)
+}
+
+func (d *downloader) read(ctx context.Context, sources []downloadSource, body []byte, key string, limit int64, accept func([]byte) error) error {
+	return trySources(ctx, sources, 2, func(source downloadSource) error {
+		response, err := d.open(ctx, source, body, key)
+		if err != nil {
+			return err
+		}
+		data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+		response.Body.Close()
+		if err != nil {
+			return err
+		}
+		if int64(len(data)) > limit {
+			return fmt.Errorf("下载的数据超出大小限制")
+		}
+		return accept(data)
+	})
 }
 
 func decodeJSON(data []byte, dest any) error {
@@ -203,17 +238,16 @@ func (d *downloader) json(ctx context.Context, address string, payload any, key,
 			return err
 		}
 	}
-	data, err := d.bytes(ctx, address, body, key, 32*1024*1024)
-	if err != nil {
-		return err
-	}
-	if expectedSHA1 != "" {
-		actual := sha1.Sum(data)
-		if !strings.EqualFold(hex.EncodeToString(actual[:]), expectedSHA1) {
-			return fmt.Errorf("版本元数据校验失败")
+	sources := downloadSources([]string{address}, body == nil && key == "")
+	return d.read(ctx, sources, body, key, 32*1024*1024, func(data []byte) error {
+		if expectedSHA1 != "" {
+			actual := sha1.Sum(data)
+			if !strings.EqualFold(hex.EncodeToString(actual[:]), expectedSHA1) {
+				return fmt.Errorf("版本元数据校验失败")
+			}
 		}
-	}
-	return decodeJSON(data, dest)
+		return decodeJSON(data, dest)
+	})
 }
 
 type download struct {
@@ -366,36 +400,22 @@ func (d *downloader) fetch(ctx context.Context, item download) error {
 			if lastErr == nil {
 				return nil
 			}
+		} else {
+			lastErr = fmt.Errorf("无法读取本地文件 · %w", err)
 		}
 	}
-	seen := make(map[string]bool)
-	for _, address := range item.urls {
-		if address == "" || seen[address] {
-			continue
-		}
-		seen[address] = true
-		for attempt := 0; attempt < 2 && ctx.Err() == nil; attempt++ {
-			response, err := d.open(ctx, address, nil, "")
-			if err == nil {
-				err = item.writePartial(partial, response.Body)
-				response.Body.Close()
-			}
-			if err == nil {
-				return nil
-			}
-			lastErr = err
-			if !retryable(err) {
-				break
-			}
-			if attempt == 0 {
-				waitRetry(ctx, 500*time.Millisecond)
-			}
-		}
+	if len(item.urls) == 0 {
+		return lastErr
 	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	return lastErr
+	sources := downloadSources(item.urls, item.checksum != "")
+	return trySources(ctx, sources, 1, func(source downloadSource) error {
+		response, err := d.open(ctx, source, nil, "")
+		if err != nil {
+			return err
+		}
+		defer response.Body.Close()
+		return item.writePartial(partial, response.Body)
+	})
 }
 
 func (d *downloader) fetchAll(ctx context.Context, label string, downloads []download) error {
